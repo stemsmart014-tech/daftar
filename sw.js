@@ -1,7 +1,7 @@
 /* دفتر المحل — service worker
    بيخلي البرنامج يفتح من غير نت بعد أول زيارة.
    لو غيّرت الملفات، غيّر رقم VERSION عشان المتصفح ينزّل النسخة الجديدة. */
-const VERSION = 'v3';
+const VERSION = 'v7';
 const CACHE = 'daftar-shop-' + VERSION;
 
 const PRECACHE = [

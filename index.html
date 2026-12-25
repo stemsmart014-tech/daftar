@@ -551,7 +551,7 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
   };
   var ui = {
     tab:"today", monthOffset:0, debtFilter:"all", sheet:null, confirmDel:false, party:null,
-    q:"", pq:"", sq:"", pcat:"all", recv:"", lastSale:null, scan:null, confirmClose:false, presetType:null
+    q:"", pq:"", sq:"", pcat:"all", recv:"", lastSale:null, scan:null, confirmClose:false, presetType:null, seed:null
   };
   var memStore = {}, storageOK = true;
 
@@ -1227,7 +1227,14 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
       + '<div class="mini"><div class="lbl">أصناف مسجلة</div><div class="v num">'+db.products.length+'</div></div>'
       + '<div class="mini"><div class="lbl">قيمة المخزون</div><div class="v num">'+money(stockValue())+'</div></div>'
       + '</div></div>';
-    h += '<button class="btn" id="addProduct">+ ضيف صنف</button>';
+    h += '<div class="row" style="gap:8px"><button class="btn" id="addProduct" style="flex:1">+ ضيف صنف</button>'
+      + '<button class="btn soft" id="addSeed" style="flex:1">أصناف جاهزة</button></div>';
+    var noPrice = db.products.filter(function(p){ return !(Number(p.price) > 0); }).length;
+    if(noPrice){
+      h += '<div class="card tight"><div class="row between" style="align-items:center;gap:10px">'
+        + '<div><b>'+noPrice+' صنف من غير سعر</b><div class="hint" style="margin:4px 0 0">اكتب أسعارهم مرة واحدة</div></div>'
+        + '<button class="btn sm" id="quickPrice">سعّرهم</button></div></div>';
+    }
     h += '<p class="hint">كل بيع من الكاشير أو من «بيع سريع» بينقص الكمية لوحده.</p>';
 
     if(!db.products.length){
@@ -1665,30 +1672,40 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     });
   }
 
-  /* بيدوّر على اسم المنتج من رقم الباركود */
+  /* بيدوّر على اسم المنتج من رقم الباركود — بيلف على أكتر من قاعدة بيانات */
   function lookupBarcodeName(code, cb){
-    var done = false;
+    var hosts = [
+      "https://world.openfoodfacts.org/api/v2/product/",
+      "https://world.openproductsfacts.org/api/v2/product/",
+      "https://world.openbeautyfacts.org/api/v2/product/"
+    ];
+    var i = 0, done = false;
     function fin(name){ if(done) return; done = true; cb(name || ""); }
-    try{
-      var url = "https://world.openfoodfacts.org/api/v2/product/" + encodeURIComponent(code)
-        + ".json?fields=product_name,product_name_ar,generic_name,brands";
+    function step(){
+      if(i >= hosts.length){ fin(""); return; }
+      var url = hosts[i++] + encodeURIComponent(code) + ".json?fields=product_name,product_name_ar,product_name_en,generic_name,brands";
       var xhr = new XMLHttpRequest();
+      var settled = false;
+      function next(){ if(settled) return; settled = true; step(); }
       xhr.open("GET", url, true);
-      xhr.timeout = 7000;
+      xhr.timeout = 6000;
       xhr.onload = function(){
         try{
           var j = JSON.parse(xhr.responseText || "{}");
           var pr = (j && j.product) || {};
-          var nm = String(pr.product_name_ar || "").trim() || String(pr.product_name || "").trim() || String(pr.generic_name || "").trim();
+          var nm = String(pr.product_name_ar || "").trim() || String(pr.product_name || "").trim()
+                 || String(pr.product_name_en || "").trim() || String(pr.generic_name || "").trim();
           var br = String(pr.brands || "").trim().split(",")[0].trim();
           if(nm && br && nm.toLowerCase().indexOf(br.toLowerCase()) < 0) nm = nm + " " + br;
-          fin(nm);
-        }catch(e){ fin(""); }
+          if(nm){ fin(nm); return; }
+        }catch(e){}
+        next();
       };
-      xhr.onerror = function(){ fin(""); };
-      xhr.ontimeout = function(){ fin(""); };
+      xhr.onerror = function(){ next(); };
+      xhr.ontimeout = function(){ next(); };
       xhr.send();
-    }catch(e){ fin(""); }
+    }
+    try{ step(); }catch(e){ fin(""); }
   }
 
   /* ============================================================
@@ -1741,6 +1758,8 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     else if(k === "out") html = sheetOut();
     else if(k === "closeday") html = sheetCloseDay();
     else if(k === "scan") html = sheetScan();
+    else if(k === "seed") html = sheetSeed();
+    else if(k === "price") html = sheetPrice();
     else html = "";
     sh.innerHTML = html;
     if(k === "scan") attachStream();
@@ -2067,6 +2086,57 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     h += '<p class="hint">القفل بيحفظ صورة من أرقام النهارده في سجل الأيام. المبيعات نفسها بتفضل زي ما هي.</p>';
     h += '<div class="row" style="gap:8px;margin-top:10px"><button class="btn ghost" id="sheetCancel">إلغاء</button>'
       + '<button class="btn" id="confirmClose">'+(ui.confirmClose ? "متأكد — اقفل" : "اقفل اليوم")+'</button></div>';
+    return h;
+  }
+
+  /* ---------- تسعير سريع ---------- */
+  function sheetPrice(){
+    var list = db.products.filter(function(p){ return !(Number(p.price) > 0); });
+    var h = '<div class="sheet-h"><h3 id="sheetTitle">تسعير سريع</h3><button id="sheetClose" aria-label="إغلاق">✕</button></div>';
+    h += '<p class="hint">اكتب سعر البيع لكل صنف. اللي تسيبه فاضي يفضل من غير سعر.</p>';
+    for(var i=0;i<list.length;i++){
+      var p = list[i];
+      h += '<div class="field"><label>'+esc(p.name)+(p.cat?(' <span style="color:var(--muted);font-weight:400">· '+esc(p.cat)+'</span>'):'')+'</label>'
+        + '<div class="amt-wrap"><span class="cur">ج.م</span>'
+        + '<input data-pid="'+esc(p.id)+'" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></div></div>';
+    }
+    h += '<div class="sheet-actions"><button class="btn ghost" id="sheetCancel">إلغاء</button>'
+      + '<button class="btn" id="savePrices">حفظ الأسعار</button></div>';
+    return h;
+  }
+
+  /* ---------- أصناف جاهزة ---------- */
+  var SEED_CATALOG = [
+    { cat:"بقالة", items:["أرز","أرز معبأ","سكر","سكر بودرة","مكرونة","مكرونة اسباجتي","اندومي","شعيرية","لسان عصفور","دقيق","دقيق فاخر","سميد","نشا","بيكنج بودر","فانيليا","خميرة","ملح","فلفل أسود","كمون","كزبرة ناشفة","شطة","بهارات مشكلة","قرفة","ورق لورا","زعتر","خل","صلصة","كاتشب","مايونيز","مستردة","زيت","سمنة","زبدة","عسل","مربى","حلاوة طحينية","طحينة","دبس رمان","نسكافيه","قهوة","شاي","شاي فتلة","كاكاو","جيلي","كريم كراميل","مكعبات مرقة","شوربة سريعة","عدس","فول","لوبيا","فاصوليا","حمص","ترمس","بسلة معلبة","ذرة معلبة","زيت زيتون","تونة","سردين","زيتون","مخلل","مشروم معلب","فول مدمس معلب"] },
+    { cat:"ألبان وأجبان", items:["لبن","لبن كامل","لبن خالي الدسم","لبن بودرة","لبن رايب","لبن مكثف","جبنة بيضاء","جبنة رومي","جبنة شيدر","جبنة كيري","جبنة موتزاريلا","جبنة حلوم","جبنة قريش","جبنة كريمي","جبنة مطبوخة","جبنة فيتا","جبنة براميلي","زبادي","زبادي يوناني","زبدة","قشطة","كريمة طبخ","كريمة خفق","بيض","بيض بلدي"] },
+    { cat:"مشروبات", items:["مياه","مياه معدنية","مياه غازية","بيبسي","كوكاكولا","سبرايت","فانتا","شويبس","عصير مانجو","عصير برتقال","عصير تفاح","عصير كوكتيل","عصير عنب","عصير ليمون","عصير صوبيا","شاي مثلج","مشروب طاقة","مشروب رياضي","نسكافيه جاهز","حليب بالشوكولاتة","عصير تانج","مشروب شعير","عرقسوس","تمر هندي","كركديه","سوبيا","عصير قصب"] },
+    { cat:"منظفات", items:["صابون","صابون سائل","مسحوق غسيل","سائل غسيل","سائل أطباق","كلور","فلاش","منظف أرضيات","منظف حمام","منظف زجاج","معطر جو","معطر أرضيات","مناديل","مناديل مبللة","ورق تواليت","مناديل مطبخ","فوط صحية","حفاضات","شامبو","بلسم","صابون وجه","غسول","معجون أسنان","فرشاة أسنان","مزيل عرق","كريم","لوشن","زيت شعر","جل شعر","سلك مواعين","سفنجة","كيس زبالة","أكياس حفظ طعام"] },
+    { cat:"خضار وفاكهة", items:["طماطم","خيار","بطاطس","بصل","بصل أخضر","ثوم","فلفل أخضر","فلفل ألوان","ليمون","جزر","كوسة","باذنجان","بامية","ملوخية","سبانخ","بقدونس","كزبرة","شبت","جرجير","خس","كرنب","قرنبيط","فاصوليا خضراء","بسلة","ذرة","شمندر","لفت","فجل","كرفس","مشروم","تفاح","موز","برتقال","يوسفي","عنب","مانجو","بطيخ","كنتالوب","فراولة","رمان","جوافة","كيوي","خوخ","مشمش","تين","بلح","أفوكادو","جريب فروت"] },
+    { cat:"سناكس وحلويات", items:["شيبسي","شيبسي كبير","بسكويت","بسكويت شاي","ويفر","شوكولاتة","شوكولاتة صغيرة","لبان","مصاصة","مكسرات","فول سوداني","كاجو","بندق","لوز","فستق","فشار","كيك","دونات","حلاوة","ايس كريم","جاتو","كريم شانتيه","بسكويت أطفال"] },
+    { cat:"مخبوزات", items:["عيش","عيش فينو","عيش بلدي","عيش توست","خبز صاج","خبز برجر","خبز بيتزا","فطير","كرواسون","بقسماط"] },
+    { cat:"لحوم ودواجن وأسماك", items:["فراخ كاملة","صدور فراخ","أوراك فراخ","لحم بقري","لحم ضاني","كفتة","سجق","برجر","لانشون","بسطرمة","جمبري","سمك بلطي","سمك بوري","سمك ماكريل"] },
+    { cat:"مجمدات", items:["بسلة مجمدة","فاصوليا مجمدة","ملوخية مجمدة","بطاطس مجمدة","جمبري مجمد","سمك مجمد","فراخ مجمدة","ايس كريم عائلي","عجينة بيتزا","رقاق","جلاش"] },
+    { cat:"مستلزمات أطفال", items:["حفاضات أطفال","مناديل أطفال","لبن أطفال","بودرة أطفال","شامبو أطفال","كريم تغيير الحفاض","رضاعة","سيريلاك","عصير أطفال"] },
+    { cat:"أخرى", items:["سجائر","ولاعة","بطاريات","فحم","أكياس بلاستيك","أكياس ورق","شمع","كوب بلاستيك","قصدير","شريط لاصق","لمبة","فيشة","سلك كهرباء","مسامير","غراء","دبابيس"] }
+  ];
+
+  function sheetSeed(){
+    var sel = (ui.sheet && ui.sheet.sel) || {};
+    var n = 0; for(var k in sel) if(sel[k]) n++;
+    var h = '<div class="sheet-h"><h3 id="sheetTitle">أصناف جاهزة</h3><button id="sheetClose" aria-label="إغلاق">✕</button></div>';
+    h += '<p class="hint">دوس على اللي بتبيعه. هيتضاف من غير سعر ولا كمية — تعدّلهم بعد كده.</p>';
+    for(var g=0; g<SEED_CATALOG.length; g++){
+      var grp = SEED_CATALOG[g];
+      h += '<h2 class="sec">'+esc(grp.cat)+'</h2>';
+      h += '<div class="chips" style="flex-wrap:wrap;overflow:visible;padding-bottom:4px">';
+      for(var i=0;i<grp.items.length;i++){
+        var it = grp.items[i];
+        h += '<button data-seed="'+esc(it)+'" data-seedcat="'+esc(grp.cat)+'" class="'+(sel[it]?"on":"")+'">'+esc(it)+'</button>';
+      }
+      h += '</div>';
+    }
+    h += '<div class="sheet-actions"><button class="btn ghost" id="sheetCancel">إلغاء</button>'
+      + '<button class="btn" id="seedAdd">ضيف المحدد'+(n?(" ("+n+")"):"")+'</button></div>';
     return h;
   }
 
@@ -2560,7 +2630,7 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
      ============================================================ */
   var CLICK_SEL = "button, [data-edit], [data-editd], [data-toggle], [data-party], [data-edittx], [data-sell], "
     + "[data-editp], [data-inv], [data-toast-act], [data-sale], [data-add], [data-inc], [data-dec], [data-del], "
-    + "[data-delout], [data-pcat], [data-goto], [data-filter]";
+    + "[data-delout], [data-pcat], [data-goto], [data-filter], [data-seed]";
 
   document.addEventListener("click", function(ev){
     var el = ev.target && ev.target.closest ? ev.target.closest(CLICK_SEL) : null;
@@ -2667,6 +2737,50 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     /* الأصناف */
     if(d.editp){ openSheet("product", d.editp); return; }
     if(el.id === "addProduct" || el.id === "addProduct2"){ openSheet("product"); return; }
+    if(el.id === "addSeed"){ openSheet("seed", { sel:{} }); return; }
+    if(el.id === "quickPrice"){ openSheet("price"); return; }
+    if(el.id === "savePrices"){
+      var ins = document.querySelectorAll('#sheet input[data-pid]');
+      var cnt = 0;
+      for(var ii=0; ii<ins.length; ii++){
+        var pid2 = ins[ii].getAttribute('data-pid');
+        var raw = String(ins[ii].value || '').replace(/[^0-9.]/g, '');
+        var vv = parseFloat(raw);
+        if(!isFinite(vv) || vv <= 0) continue;
+        for(var jj=0; jj<db.products.length; jj++){
+          if(db.products[jj].id === pid2){ db.products[jj].price = vv; cnt++; break; }
+        }
+      }
+      save(); closeSheet(); render();
+      toast(cnt ? ("اتسعّر "+cnt+" صنف") : "مفيش أسعار اتغيرت");
+      return;
+    }
+    if(d.seed){
+      if(!ui.sheet) return;
+      if(!ui.sheet.sel) ui.sheet.sel = {};
+      ui.sheet.sel[d.seed] = ui.sheet.sel[d.seed] ? 0 : 1;
+      renderSheet();
+      return;
+    }
+    if(el.id === "seedAdd"){
+      var sel = (ui.sheet && ui.sheet.sel) || {};
+      var added = 0, skipped = 0;
+      for(var g2=0; g2<SEED_CATALOG.length; g2++){
+        var grp2 = SEED_CATALOG[g2];
+        for(var i2=0;i2<grp2.items.length;i2++){
+          var nm = grp2.items[i2];
+          if(!sel[nm]) continue;
+          var exists = false;
+          for(var p2=0;p2<db.products.length;p2++){ if(String(db.products[p2].name).trim() === nm){ exists = true; break; } }
+          if(exists){ skipped++; continue; }
+          db.products.push({ id:uid(), name:nm, price:0, cost:0, qty:0, lowAt:5, cat:grp2.cat, barcode:"", ts:Date.now() });
+          added++;
+        }
+      }
+      save(); closeSheet(); ui.tab = "stock"; render(); toTop();
+      toast(added ? ("اتضاف "+added+" صنف"+(skipped?(" — "+skipped+" كانوا موجودين"):"")) : "مفيش حاجة اتضافت");
+      return;
+    }
     if(el.id === "saveProduct"){ saveProduct(); return; }
     if(el.id === "delProduct"){ delProduct(); return; }
 

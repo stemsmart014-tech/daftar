@@ -1658,8 +1658,37 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     closeSheet();
     var p = productByBarcode(c);
     if(p){ addToCart(p); toast("اتضاف: "+p.name); return; }
-    openSheet("product", { barcode:c });
-    toast("باركود جديد: "+c+" — اكتب بياناته");
+    toast("بندوّر على اسم المنتج…");
+    lookupBarcodeName(c, function(nm){
+      openSheet("product", { barcode:c, name:nm || "" });
+      toast(nm ? ("لقيت: "+nm) : ("باركود جديد: "+c+" — اكتب بياناته"));
+    });
+  }
+
+  /* بيدوّر على اسم المنتج من رقم الباركود */
+  function lookupBarcodeName(code, cb){
+    var done = false;
+    function fin(name){ if(done) return; done = true; cb(name || ""); }
+    try{
+      var url = "https://world.openfoodfacts.org/api/v2/product/" + encodeURIComponent(code)
+        + ".json?fields=product_name,product_name_ar,generic_name,brands";
+      var xhr = new XMLHttpRequest();
+      xhr.open("GET", url, true);
+      xhr.timeout = 7000;
+      xhr.onload = function(){
+        try{
+          var j = JSON.parse(xhr.responseText || "{}");
+          var pr = (j && j.product) || {};
+          var nm = String(pr.product_name_ar || "").trim() || String(pr.product_name || "").trim() || String(pr.generic_name || "").trim();
+          var br = String(pr.brands || "").trim().split(",")[0].trim();
+          if(nm && br && nm.toLowerCase().indexOf(br.toLowerCase()) < 0) nm = nm + " " + br;
+          fin(nm);
+        }catch(e){ fin(""); }
+      };
+      xhr.onerror = function(){ fin(""); };
+      xhr.ontimeout = function(){ fin(""); };
+      xhr.send();
+    }catch(e){ fin(""); }
   }
 
   /* ============================================================
@@ -1835,10 +1864,11 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
   function formProduct(id){
     var p = id ? db.products.filter(function(x){ return x.id === id; })[0] : null;
     var bc = (ui.sheet && ui.sheet.barcode) ? ui.sheet.barcode : (p ? (p.barcode||"") : "");
+    var preName = (!p && ui.sheet && ui.sheet.name) ? ui.sheet.name : "";
     var h = '<div class="sheet-h"><h3 id="sheetTitle">'+(p?"تعديل صنف":"صنف جديد")+'</h3>'
       + '<button id="sheetClose" aria-label="إغلاق">✕</button></div>';
     h += '<div class="field"><label for="prName">اسم الصنف</label>'
-      + '<input id="prName" type="text" autocomplete="off" placeholder="مثال: سكر كيلو" value="'+(p?esc(p.name):"")+'" style="font-size:18px"></div>';
+      + '<input id="prName" type="text" autocomplete="off" placeholder="مثال: سكر كيلو" value="'+(p?esc(p.name):esc(preName))+'" style="font-size:18px"></div>';
     h += '<div class="grid2" style="gap:10px">'
       + '<div class="field"><label for="prCost">سعر الجملة</label>'
       + '<div class="amt-wrap"><span class="cur">ج.م</span><input id="prCost" type="text" inputmode="decimal" placeholder="0" value="'+(p&&isFinite(p.cost)?numText(p.cost):"")+'"></div></div>'

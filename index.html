@@ -415,6 +415,13 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
 .pi-pay{display:flex;justify-content:space-between;font-size:10pt;margin-top:1.5mm}
 @media print and (max-width:100mm){ .pi-pay{font-size:8.5pt} }
 
+
+/* --- إصلاحات عرض --- */
+/* سطر فرعي طويل (باركود + حالة + كمية) يلتف بدل ما يتقطع */
+.item .t2.wrap{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}
+/* النص التوضيحي مكانش يتزاحم على حدود الكارت اللي فوقه */
+.hint{margin-top:8px}
+
 /* ============ ديسكتوب ============ */
 @media (min-width:900px){
   body{padding-bottom:24px}
@@ -747,7 +754,7 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
       if(n.mobile){
         th += '<button data-tab="'+n.id+'"'+(n.id===active?' class="on"':'')+'><span class="ti">'+ic(n.icon,23)+'</span>'+esc(n.label)+'</button>';
       }
-      rh += '<button data-tab="'+n.id+'"'+(n.id===active?' class="on"':'')+'>'+ic(n.icon,22)+'<span>'+esc(n.label)+'</span></button>';
+      rh += '<button data-tab="'+n.id+'"'+(n.id===ui.tab?' class="on"':'')+'>'+ic(n.icon,22)+'<span>'+esc(n.label)+'</span></button>';
     }
     if(tabs.innerHTML !== th) tabs.innerHTML = th;
     if(rail.innerHTML !== rh) rail.innerHTML = rh;
@@ -1295,7 +1302,7 @@ body.tillmode .toast{bottom:calc(160px + env(safe-area-inset-bottom))}
     return '<div class="item">'
       + '<div class="ico '+(q<=at?"inv":"")+'">'+ic("box",20)+'</div>'
       + '<div class="mid"><div class="t1">'+esc(p.name)+'</div>'
-      + '<div class="t2">'+sub+'</div>'+costLine+'</div>'
+      + '<div class="t2 wrap">'+sub+'</div>'+costLine+'</div>'
       + '<div class="amt">'+money(p.price)+'</div>'
       + '<button class="edit" data-editp="'+esc(p.id)+'" aria-label="تعديل">'+ic("pencil",19)+'</button>'
       + '</div>';

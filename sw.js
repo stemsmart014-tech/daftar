@@ -1,7 +1,7 @@
 /* دفتر المحل — service worker
    بيخلي البرنامج يفتح من غير نت بعد أول زيارة.
    لو غيّرت الملفات، غيّر رقم VERSION عشان المتصفح ينزّل النسخة الجديدة. */
-const VERSION = 'v7';
+const VERSION = 'v10';
 const CACHE = 'daftar-shop-' + VERSION;
 
 const PRECACHE = [
@@ -67,11 +67,23 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(handleAsset(req));
 });
 
-/* الصفحة نفسها: من الكاش فورًا (سريع + شغال من غير نت)،
-   وفي نفس الوقت بنجيب أحدث نسخة من النت ونحدّث الكاش للفتحة اللي بعدها. */
+/* الصفحة نفسها: بنجيب أحدث نسخة من النت الأول (عشان أي تعديل يبان على طول)،
+   ولو النت قاطع أو بطيء بنرجع للنسخة المحفوظة — فالبرنامج بيفضل شغال من غير نت. */
 async function handleNavigation(event) {
   const req = event.request;
   const cache = await caches.open(CACHE);
+
+  try {
+    const res = await Promise.race([
+      fetch(req, { cache: 'no-store' }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+    ]);
+    if (res && res.ok && !res.redirected) {
+      cache.put('./index.html', res.clone()).catch(() => {});
+      return res;
+    }
+    if (res) return res;
+  } catch (e) { /* النت قاطع أو بطيء — نكمل على الكاش */ }
 
   let cached = null;
   try {
@@ -79,23 +91,7 @@ async function handleNavigation(event) {
       || (await cache.match('./'))
       || (await cache.match(req, { ignoreSearch: true }));
   } catch (e) { cached = null; }
-
-  const network = fetch(req).then((res) => {
-    if (res && res.ok && !res.redirected) {
-      cache.put('./index.html', res.clone()).catch(() => {});
-    }
-    return res;
-  });
-
-  if (cached) {
-    event.waitUntil(network.catch(() => {}));
-    return cached;
-  }
-
-  try {
-    const res = await network;
-    if (res) return res;
-  } catch (e) { /* النت قاطع */ }
+  if (cached) return cached;
   return offlinePage();
 }
 
